@@ -190,6 +190,171 @@ class ResponsesCustomToolHistoryTest(unittest.TestCase):
                     self.assertEqual(len(done), 1)
                     self.assertEqual(done[0].input if kind == "custom" else json.loads(done[0].arguments)["input"], value)
 
+    def test_deepseek_dsml_requires_the_dedicated_atom_token(self):
+        from types import SimpleNamespace
+
+        from vllm.parser.deepseek_v41 import DeepSeekV41Parser
+
+        atom = "｜DSML｜"
+        text = (
+            f'<{atom} calls><{atom} invoke name="calc">'
+            f'<{atom} parameter name="x" string="false">42'
+            f'</{atom} parameter></{atom} invoke></{atom} calls>'
+        )
+        token_texts = {}
+        next_id = 1000
+
+        def token_ids(value, genuine):
+            nonlocal next_id
+            result = []
+            index = 0
+            while index < len(value):
+                if genuine and value.startswith(atom, index):
+                    result.append(900)
+                    index += len(atom)
+                    continue
+                char = value[index]
+                if char not in token_texts:
+                    token_texts[char] = next_id
+                    next_id += 1
+                result.append(token_texts[char])
+                index += 1
+            return result
+
+        class Tokenizer:
+            all_special_tokens = []
+            all_special_ids = []
+
+            def get_vocab(self):
+                return {atom: 900, "<think>": 901, "</think>": 902}
+
+            def decode(self, ids, *args, **kwargs):
+                reverse = {value: key for key, value in token_texts.items()}
+                return "".join(atom if item == 900 else reverse.get(item, "") for item in ids)
+
+        request = SimpleNamespace(tools=None, tool_choice="auto")
+        for genuine in (False, True):
+            parser = DeepSeekV41Parser(
+                Tokenizer(), tools=None, chat_template_kwargs={"thinking": False}
+            )
+            reasoning, content, calls = parser.parse(
+                text,
+                request,
+                model_output_token_ids=token_ids(text, genuine),
+            )
+            with self.subTest(genuine=genuine):
+                self.assertIsNone(reasoning)
+                if genuine:
+                    self.assertIsNone(content)
+                    self.assertEqual(len(calls or []), 1)
+                    self.assertEqual(calls[0].name, "calc")
+                else:
+                    self.assertEqual(content, text)
+                    self.assertIsNone(calls)
+
+    def test_deepseek_streaming_dsml_uses_token_provenance(self):
+        from types import SimpleNamespace
+
+        from vllm.parser.deepseek_v41 import DeepSeekV41Parser
+
+        atom = "｜DSML｜"
+        text = (
+            f'<{atom} calls><{atom} invoke name="calc">'
+            f'<{atom} parameter name="x" string="false">42'
+            f'</{atom} parameter></{atom} invoke></{atom} calls>'
+        )
+        token_texts = {}
+        next_id = 1000
+
+        def chunks(genuine):
+            units = []
+            index = 0
+            while index < len(text):
+                if genuine and text.startswith(atom, index):
+                    units.append(atom)
+                    index += len(atom)
+                else:
+                    units.append(text[index])
+                    index += 1
+            return ["".join(units[index : index + 3]) for index in range(0, len(units), 3)]
+
+        def token_ids(value, genuine):
+            nonlocal next_id
+            result = []
+            index = 0
+            while index < len(value):
+                if genuine and value.startswith(atom, index):
+                    result.append(900)
+                    index += len(atom)
+                    continue
+                char = value[index]
+                if char not in token_texts:
+                    token_texts[char] = next_id
+                    next_id += 1
+                result.append(token_texts[char])
+                index += 1
+            return result
+
+        class Tokenizer:
+            all_special_tokens = []
+            all_special_ids = []
+
+            def get_vocab(self):
+                return {atom: 900, "<think>": 901, "</think>": 902}
+
+            def decode(self, ids, *args, **kwargs):
+                reverse = {value: key for key, value in token_texts.items()}
+                return "".join(atom if item == 900 else reverse.get(item, "") for item in ids)
+
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "calc",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"x": {"type": "integer"}},
+                    },
+                },
+            }
+        ]
+        request = SimpleNamespace(
+            tools=tools, tool_choice="auto", include_reasoning=False
+        )
+        for genuine in (False, True):
+            chunks_for_case = chunks(genuine)
+            parser = DeepSeekV41Parser(
+                Tokenizer(), tools=tools, chat_template_kwargs={"thinking": False}
+            )
+            deltas = []
+            for index, chunk in enumerate(chunks_for_case):
+                ids = token_ids(chunk, genuine)
+                deltas.append(
+                    parser.parse_delta(
+                        chunk,
+                        ids,
+                        request,
+                        prompt_token_ids=[],
+                        finished=index == len(chunks_for_case) - 1,
+                    )
+                )
+            content = "".join(
+                delta.content or "" for delta in deltas if delta is not None
+            )
+            calls = [
+                call
+                for delta in deltas
+                if delta is not None
+                for call in (delta.tool_calls or [])
+            ]
+            with self.subTest(genuine=genuine):
+                if genuine:
+                    self.assertEqual(content, "")
+                    self.assertTrue(calls)
+                else:
+                    self.assertEqual(content, text)
+                    self.assertFalse(calls)
+
     def test_deepseek_auto_json_remains_text_and_native_dsml_still_parses(self):
         from types import SimpleNamespace
 

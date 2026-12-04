@@ -61,8 +61,8 @@ class SourcePayloadTests(unittest.TestCase):
         self.assertEqual(
             stages,
             {
-                "base_integration": 33,
-                "model_support": 11,
+                "base_integration": 37,
+                "model_support": 13,
                 "sm80_acceleration": 4,
                 "sm80_adaptive_experiment": 3,
             },

@@ -6,11 +6,11 @@
   "components": [
     {
       "name": "base_integration",
-      "files": 33
+      "files": 37
     },
     {
       "name": "model_support",
-      "files": 11
+      "files": 13
     },
     {
       "name": "sm80_acceleration",
@@ -73,7 +73,7 @@
     {
       "path": "vllm/entrypoints/openai/responses/utils.py",
       "base_sha256": "21c24e458d2e84421563eb7fd81a7628e61469b6c4a761a9d591565dd2e4b87a",
-      "patched_sha256": "47f7994f45cf57f1615bd867f813d3c0925926717dd51eb6d7c6c49a9e5a1d19",
+      "patched_sha256": "4717ebd9377749dcff160ac8e07d09a5142aa5012f1f1324521c0c8a50893096",
       "stage": "base_integration"
     },
     {
@@ -173,15 +173,45 @@
       "stage": "base_integration"
     },
     {
+      "path": "vllm/parser/engine/incremental_lexer.py",
+      "base_sha256": "2bc1c24768cba2e13420dd0802ff98a4a4f83e3b7337c8c3c0dc49f198eb0cc6",
+      "patched_sha256": "4e87c0615f769cefd040cbb58925ee9b72efa95db4fc75cd1931e341447be9ff",
+      "stage": "base_integration"
+    },
+    {
+      "path": "vllm/parser/engine/parser_engine.py",
+      "base_sha256": "c4044ce432c7c75c6e35ca4a5a59f3f0c00ebdd755aa671002da2cd5bedc8406",
+      "patched_sha256": "8071f0a7e26d44bf0c70f3f5006be8cac387f46be34c651baa8f8c44d6f0bfce",
+      "stage": "base_integration"
+    },
+    {
       "path": "vllm/parser/engine/parser_engine_config.py",
       "base_sha256": "aecfeb513e02ca4268506c570d084cdf52238356a7e8725f2ad5964110be9fd2",
-      "patched_sha256": "51cd63d6ff9ca334e1b16f7a97512a8a5db005969b4b29d83c1811d92667a0bb",
+      "patched_sha256": "2d7a2784d903c704456c402bb45f5341d5f8adec2f110625703d19cb1910e837",
       "stage": "base_integration"
     },
     {
       "path": "vllm/parser/engine/streaming_parser_engine.py",
       "base_sha256": "ca899358876dd0fa6289abf98b06417b7a315e4f92bed6c2656c3c9b9a487a8d",
-      "patched_sha256": "88ef50debb11e224e5d6c4cb6ff1cf99e7aec086391f35bae69baa82f4e23561",
+      "patched_sha256": "1ca7bf76ab1c1524fd7d7cec04c450c485755d29ff3035efde4dca8fb67dc713",
+      "stage": "base_integration"
+    },
+    {
+      "path": "vllm/parser/engine/token_id_scanner.py",
+      "base_sha256": "5800a7db3ab9dd505f9f6dbdcdcda5b98a4c530e4417d2e0dfadc3b53a7c972e",
+      "patched_sha256": "7f9c652a09f0880112cef8b588fbae027842ce2cfda09a0606b41e5c13744bdf",
+      "stage": "base_integration"
+    },
+    {
+      "path": "vllm/parser/deepseek_v41.py",
+      "base_sha256": "6efe632bedd5d529e12bd62323fb913edc31d2fb46b30296c12db85d18657b7b",
+      "patched_sha256": "01ed2c75f11be1b39bd6d72a694878f6cb1486c75eaf1a5842ce3de2a7664918",
+      "stage": "model_support"
+    },
+    {
+      "path": "vllm/parser/parser_manager.py",
+      "base_sha256": "296e291ee2f640279faa4dbfc1550286785c9151348c64521d3bacc3b1813336",
+      "patched_sha256": "1b4acc4946bd74eac944d25f7944ffd08e45382816ba35be3a876c3bb6258f3e",
       "stage": "base_integration"
     },
     {
@@ -197,9 +227,15 @@
       "stage": "model_support"
     },
     {
+      "path": "vllm/tokenizers/control_tokens.py",
+      "base_sha256": null,
+      "patched_sha256": "32ce48ae2f5bc1405060410dd64bada615b172937a7a000782a5f7bc9488d415",
+      "stage": "model_support"
+    },
+    {
       "path": "vllm/tokenizers/deepseek_v41.py",
       "base_sha256": "d6e9cbce7c5f127819452fa5d03dd4f22ad9f136dd202a54b5b31fe42402cae2",
-      "patched_sha256": "3fae44952fb87a9ee26b3fa6096c1d74ecb44b62242ee5b78e7d15bc3b3b6697",
+      "patched_sha256": "aecb93a69b6e6404e626be0c8a86e5b19607a101f8268f331d394e97819780e0",
       "stage": "model_support"
     },
     {

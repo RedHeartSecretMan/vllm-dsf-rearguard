@@ -363,7 +363,7 @@ class OfficialParityTests(unittest.TestCase):
             hashlib.sha256(
                 (ADAPTATION / "files/vllm/tokenizers/deepseek_v41.py").read_bytes()
             ).hexdigest(),
-            "3fae44952fb87a9ee26b3fa6096c1d74ecb44b62242ee5b78e7d15bc3b3b6697",
+            "aecb93a69b6e6404e626be0c8a86e5b19607a101f8268f331d394e97819780e0",
         )
 
     def test_text_and_tool_histories_match_reference(self):

@@ -7,6 +7,12 @@ from typing import Any
 from transformers import TokenizersBackend
 from vllm.entrypoints.chat_utils import ChatCompletionMessageParam
 
+from .control_tokens import (
+    build_ordinary_tokenizer,
+    encode_marked_prompt,
+    mark_chat_control_tokens,
+    unmark_prompt,
+)
 from .deepseek_v41_encoding import (
     IMAGE_PLACEHOLDER,
     REASONING_EFFORT_MAPPINGS,
@@ -70,6 +76,7 @@ def get_deepseek_v41_tokenizer(tokenizer: HfTokenizer) -> HfTokenizer:
     """Wrap an HF tokenizer with the V4.1 prompt encoder."""
     wrapped = copy.copy(tokenizer)
     added_vocab = tokenizer.get_added_vocab()
+    ordinary_tokenizer = build_ordinary_tokenizer(tokenizer)
 
     class _DeepseekV41Tokenizer(tokenizer.__class__):  # type: ignore
         def apply_chat_template(
@@ -78,6 +85,13 @@ def get_deepseek_v41_tokenizer(tokenizer: HfTokenizer) -> HfTokenizer:
             tools: list[dict[str, Any]] | None = None,
             **kwargs,
         ) -> str | list[int]:
+            # Mark control-token spellings before normalization inserts trusted
+            # image and video placeholders. Marked spans remain ordinary text.
+            sanitize = kwargs.get("sanitize_control_tokens", True)
+            if sanitize:
+                messages = mark_chat_control_tokens(self, messages)
+                tools = mark_chat_control_tokens(self, tools)
+
             # The generic renderer's conversation has already flattened text
             # parts with '\n'. V4.1 encodes the original messages with '\n\n'.
             conversation = _normalize_messages(messages)
@@ -113,6 +127,17 @@ def get_deepseek_v41_tokenizer(tokenizer: HfTokenizer) -> HfTokenizer:
                 reasoning_effort=effort,
                 copy_messages=False,
             )
+            if sanitize:
+                if not kwargs.get("tokenize", True):
+                    return unmark_prompt(prompt)
+                return encode_marked_prompt(
+                    self,
+                    ordinary_tokenizer,
+                    prompt,
+                    truncation=kwargs.get("truncation", False),
+                    max_length=kwargs.get("max_length"),
+                )
+
             if kwargs.get("tokenize", True):
                 tokenizer_kwargs = {
                     key: kwargs[key]

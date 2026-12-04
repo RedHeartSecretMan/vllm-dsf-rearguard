@@ -111,6 +111,9 @@ class ParserEngineConfig:
     # Reject tool calls whose names are absent from the request tools.
     validate_tool_names: bool = False
 
+    # Composite terminals require a genuine token-ID atom inside their spelling.
+    composite_token_id_terminals: dict[str, str] = field(default_factory=dict)
+
     def terminal_literal(self, name: str) -> str | None:
         """Canonical spelling of terminal *name*, or ``None`` if undeclared."""
         value = self.terminals.get(name)
