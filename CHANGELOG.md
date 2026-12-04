@@ -1,5 +1,37 @@
 # 更新日志
 
+## 未发布
+
+面向 `8×A100-SXM4-80GB / NVSwitch` 的性能优化、可选能力与协议修复。
+
+### 新增
+
+- 新增 V2 Model Runner 适配层与 DSpark MTP 残差缓冲跳过，两者随镜像生效，无需额外启动参数。
+- 新增 `--sm80-adaptive {control,candidate}`：SM80 上 DSpark 自适应校验的隔离实验入口，带权重、拓扑、KV dtype 与实验开关的强制门禁，默认关闭。
+- 新增 `--lmcache-mp` 可选宿主内 LMCache MP sidecar，配套跨 DP 命中探针、固定到达与闭环回放、以及严格对照报告；另附 [LMCache MP 说明](docs/lmcache-mp.md)。
+- 新增 `--engram-dp-shared`：同机 TP4/DP2 共享 Engram 主机表，可省去约 188.83 GiB 重复占用。
+- 新增 `--mm-encoder-tp-mode {weights,data}`：多图与视频负载可把视觉编码分散到各 TP rank。
+- 新增 native KV-only 插入候选（`ENABLE_KV_ONLY_NATIVE=1` 构建），默认镜像继续走安全回退路径。
+- 新增维护窗与 control 身份缓存工具，以及当前实现与官方 vLLM 的对齐测量工具。
+- 新增 0.925 条件的基础矩阵执行脚本 `scripts/benchmarks/run_regular_cases.py`。
+- 新增仓库自身的 `.agents` 发现层：`worktrees/` 放并行检出，`skills/` 放指向 `skills/<name>/` 的相对软链。
+
+### 优化
+
+- DSpark 不再为 MTP 预留折叠前残差缓冲区，16K 调度预算下每卡释放约 640 MiB，GPU KV 容量提升 6.5%–6.9%。
+- 新增 `--dspark-draft-sample-method probabilistic`：温度大于 0 的高并发负载下，接受 token/次起草由约 0.40 提升到约 0.74。
+- 基准工具强制冷 KV：正式请求使用独立 `cache_salt` 并校验 `cached_tokens=0`，前缀缓存命中会使该单元失败。
+- `official-a100-offloading.sh` 对齐官方镜像的实际约束：per-DP 序列数 128、prefill/decode 分开的 cudagraph 尺寸表、Python 前端。
+
+### 修复
+
+- 修复消息文本中的控制 token 拼写被当作渲染器控制符：编码前先标记来自消息的控制 token，再用无 added-token 表的 tokenizer 编码这些区间。
+- 输出解析改为按 token id 对齐：新增 `token_id_scanner`、`incremental_lexer` 与 composite token 表，词法单元记录真实 `token_id_spans`；非 JSON 参数模式下的工具参数分片以 `_TokenOriginEvent` 暴露该区间，其余事件仍然只提供文本与 token 计数。
+- 修复 Responses 收到不透明 `compaction` 输入项时的错误信息，改为带 `unsupported_input_item` 标记，便于网关以纯文本历史重试。
+- 修复 hybrid KV 分组恢复：按各组自身 block size 计算无效位置，跳过 SWA 的空 block id，异步加载失败且需淘汰时回到全新本地前缀查找。
+- 修复只有 token id、没有可见文本时的完成时间统计。
+- 补齐启动回执证据：记录模型 revision 与 manifest 哈希，LMCache sidecar 使用不可变镜像 ID，control 缓存身份纳入 workload、seed、并发与缓存策略。
+
 ## 0.1.0
 
 首个公开版本，面向 DeepSeek-V4.1-Flash-1017 和 `8×A100-SXM4-80GB / NVSwitch`，提供可复现的 vLLM 适配层、部署工具和测试工具。

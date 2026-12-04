@@ -96,12 +96,44 @@ wikitext-2 test 每组使用相同的 134 个窗口和 272,802 个计分 token�
 
 30 分钟闭环测试采用 1M 上下文、`TP4 / DP2 / EP8`、DSpark k5、16K chunk 和 `0.90` 显存水位；请求为 ISL 1,024 / OSL 1,000，并发 64。每完成一个请求就补发一个，保持 64 个请求在途，最终 **7,940/7,940** 个请求成功完成。吞吐与延迟见[性能与调优](performance.md#长输入与混合负载)。
 
+## 自动化测试
+
+CPU 单测覆盖配置与清单契约、启动计划、编码与解析、回放与报告工具，不依赖 GPU，但需要常用的数值与张量依赖（CI 会安装 `numpy` / `torch` 的 CPU 版本）。当前共 **417 项，9 项按环境跳过**，分布在 44 个模块：
+
+```bash
+python -m unittest discover -s tests
+```
+
+本轮新增或改写的套件：
+
+| 套件 | 项数 | 覆盖内容 |
+|---|---:|---|
+| `test_control_tokens` | 2 | 消息文本中的控制 token 拼写保持普通文本，渲染器控制 token 仍按 added token 编码 |
+| `test_encoding` | 24 | 官方编码器逐字一致性与编码契约；本轮仅更新 `deepseek_v41.py` 的钉住哈希 |
+| `test_operations` | 22 | 启动计划、实验开关、清单 stage 计数与适配层并发选项 |
+| `test_responses_custom_tools` | 19 | custom tool 历史、三段续接与 DSML 解析；缺少固定 vLLM 运行时时整类跳过 |
+| `test_responses_compaction` | 1 | 不透明 `compaction` 输入项的错误标记 |
+| `test_lmcache_mp` | 4 | sidecar 计划、端口与 L1 容量校验、失败回滚 |
+| `test_lmcache_mp_probe` | 5 | 跨 DP 命中探针，含 object group 全量写入门禁 |
+| `test_lmcache_replay` | 8 | 固定到达与闭环回放的请求生成、截止与排空口径 |
+| `test_lmcache_replay_report` | 9 | 启动身份比对与对照报告校验 |
+| `test_maintenance_window` | 4 | 维护窗生命周期与 control 缓存身份 |
+| `test_sm80_adaptive_experiment` | 9 | 自适应校验的资格门禁与 query-boundary 回归 |
+| `test_dspark_context_kv` | 4 | KV-only 插入路径的运行时门禁与回退 |
+| `test_dspark_replay_report` | 6 | DSpark 对照报告的严格校验 |
+| `test_engram_sharing` | 4 | 同机 DP 共享表的校验与回退 |
+| `test_dspark_mtp_buffer` | 3 | 跳过 MTP 残差缓冲区后的模型接口 |
+
+表里的项数是套件名义项数；`test_responses_custom_tools` 的 19 项在缺少固定 vLLM 运行时时由 `setUpClass` 整类跳过，命令行汇总只计 1 条 skip，因此「417 项」与各套件名义项数之和不相等。
+
+上表之外的 GPU 接口、视觉、协议与精度数字（723 个配置矩阵测试项等）来自 v0.1.0 的固定镜像验收，未包含本轮新增的解析与缓存套件；这些套件目前只有 CPU 契约和本地 A/B，尚未纳入正式 GPU 矩阵。
+
 ## 构建与来源校验
 
 | 检查项 | 结果 |
 |---|---|
 | 模型来源 | 固定 ModelScope revision；83 个模型文件（含 48 个权重分片）的大小与 SHA256 校验通过 |
-| 适配层安装 | 45 个适配文件与清单哈希一致，原子安装及容器内源码复核通过 |
+| 适配层安装 | 57 个适配文件与清单哈希一致，原子安装及容器内源码复核通过 |
 | 本地代码回归 | Python 3.10 运行 349 项，8 项跳过 |
 | 构建环境代码回归 | 运行 366 项，5 项跳过 |
 | CPU 热路径 | 34 个用例通过，覆盖 decode 元数据、ragged 复用、空 ragged pack 和 context 投影；结果见 [hotpaths-cpu.json](evidence/hotpaths-cpu.json) |

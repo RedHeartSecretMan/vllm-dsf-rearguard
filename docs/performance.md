@@ -1208,6 +1208,49 @@ DSpark k5 从目标层的辅助隐藏状态起草。跳过 MTP 使用的折叠�
 | 自适应 DSpark（`enable_adaptive_verification`） | 1M 配置，scoped query-boundary patch 与 GPU C1/C16/C64/C128 A/B | authoritative GPU query_start_loc 回写 CPU metadata，9 项 bundled Python 回归通过；C16 总吞吐中位数 `4668.30 -> 6721.38`，C64 `9777.22 -> 7009.75`，C128 `15360.45 -> 13114.55` | 收益随并发不稳定，暂不进入默认配置 |
 | DSpark context KV-only insert | 1M / 0.925 / 16K，Python gate 和 CPU contract | 默认镜像继续安全回退；候选镜像 `kv-only-20261122b` 已完成 `sm_80` native 编译、op 注册、项目测试和 hotpath 检查 | GPU A/B 尚未形成完整可采纳结果 |
 
+### 待验证：parser token-span 开销与高并发 TTFT
+
+2026-12-04 在 1M / 0.925 / 16K / TP4DP2EP8 / per-rank `max-num-seqs=128` / DSpark k5 greedy、`stacked-kv` 与 `bounded-prefill` 开启的配置下，对合并后的 main（镜像 `sha256:4733fcac…`，含 parser token-span 补丁）复跑 `short_concurrency`、`matrix_single`、`matrix_concurrent`、`single_prefill`、`single_decode` 共 52 单元，全部 PASS 且逐请求冷 KV 校验通过。启动配置与 [1M / 0.925 基线](#结果概览)逐项一致，差异只在镜像内的代码。
+
+观测结果：
+
+| 部分 | 基线 | 合并后 main | 变化 |
+|---|---:|---:|---:|
+| 单流矩阵总吞吐（10 格中位） | — | — | +0.9% |
+| 并发矩阵总吞吐（32 格中位） | — | — | −5.3% |
+| 单请求 prefill（5 档） | — | — | −0.9% ~ −1.8% |
+| 单请求 decode | 208 tok/s | 210 tok/s | +0.7% |
+| 短请求 C256 | 6908 tok/s | 4967 tok/s | −28.1% |
+| 短请求 C256 TTFT P50 | 1.12 s | 2.30 s | +105% |
+| 短请求 C256 TPOT P50 | 27.68 ms | 28.40 ms | +2.6% |
+
+TTFT 翻倍而 TPOT 基本不变，说明劣化在请求进入解码之前，不在 GPU 生成侧。
+
+三方交叉对照（同一 case、同一配置，只有镜像不同）：
+
+| 镜像 | 采样 | C256 输出 tok/s |
+|---|---|---:|
+| 基线（上游 parser） | greedy | 6908 |
+| `sha256:b435d901…`（V2 runner + MTP，无 parser 补丁） | probabilistic | 6725 |
+| `sha256:4733fcac…`（V2 runner + MTP + parser 补丁） | greedy | 4967 |
+
+带有 V2 runner 与 MTP 优化但无 parser 补丁的镜像只比基线低 2.6%，因此 V2 runner 不是主因。剩余劣化与 parser 补丁同时出现。
+
+机制假设（代码位置已确认，尚未隔离验证）：
+
+- `vllm/parser/engine/streaming_parser_engine.py` 的快路径新增了 `not (self._has_composite_ids and self._ever_had_token_ids)` 条件。
+- `vllm/parser/deepseek_v41.py` 把 V4.1 的 DSML 终端登记为 `composite_token_id_terminals`，因此 `_has_composite_ids` 为真。
+- 结果是收到过 token id 之后，每个 content delta 都不再走快路径，全部进入 scanner、lexer 与 token span 记账；同时 scanner 以 `strict_token_spans=True` 构造。
+- 该开销随输出 token 率线性增长：单流（数十 token/s）与 prefill（1 个输出 token）几乎无感，而 C256 短请求约 5000 token/s 时 API 进程 CPU 饱和，推迟新请求派发，表现为 TTFT 上升与吞吐下降。
+
+验证计划（每项约 20 分钟，只需 `short_concurrency`）：
+
+1. 用 `sha256:b435d901…` 配 greedy 复跑 `short_concurrency`。若 C256 回到约 6900 tok/s，则确认劣化来自 parser 补丁；若同样约 5000 tok/s，则需另找原因。
+2. 确认后收窄快路径禁用条件：仅当本 delta 可能包含 composite terminal 时才走 span 路径，而不是「见过 token id 就永久关闭」。
+3. 修复后复跑 `short_concurrency` 与 `matrix_concurrent` 的 C256 档位，并核对工具调用解析仍然正确。
+
+当前状态：未修复，等待验证。原始回执位于 `runtime/48-main-greedy/results/`（未入库）。
+
 ### 维护窗与 control 复用
 
 48 的 8 卡 A/B 使用一次性维护窗。先停止生产容器并写入窗口状态，随后在 `127.0.0.1:6688` 连续运行 control 和 candidate。单臂结束只停止测试容器，窗口关闭步骤才恢复记录中的生产容器并验证 `6789/health`。control 回执按实验名、基线镜像、完整 launch 命令、输入输出形状、随机种子、rank 和轮次生成 SHA256 身份。身份一致时直接读取缓存，避免重复启动 control。`scripts.benchmarks.maintenance_window` 提供窗口和缓存契约。

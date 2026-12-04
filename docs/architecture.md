@@ -25,6 +25,7 @@
 - renderer 将 media IO 返回的实际采样时间按帧序号写入视频 wrapper；时间清单与后续连续图片 span 一一对应，chunk 只切视觉帧边界，不改变映射顺序。
 - 多轮请求重放相同媒体时 wrapper 身份保持稳定，并写入 vLLM 视频 content-part 的 `uuid` 以复用多模态 encoder/prefix cache；缺少原始媒体或服务端视觉/KV 缓存时，单独发送身份文本仍不能恢复视频。
 - 对缓存命中、重复图片、精确图片起点、prefix-cache 尾部和极端长宽比增加调度与几何保护。
+- Responses 遇到不透明的 `compaction` 输入项时返回 HTTP 400，错误消息带 `unsupported_input_item`。支持回退的网关可用可见历史以纯文本重试。需要带回仅存在于该 checkpoint 中的历史时，先在生成它的提供方取得可读摘要，再作为普通消息发送。
 - 同步和异步 renderer 共享同一排序逻辑；官方 5 组输入文件的 40 种思考模式与 `reasoning_effort` 组合均与官方编码器逐字一致。
 - Responses 历史由单个 API worker 保存在进程内存中。启用 `--responses-store` 后，响应、消息和流式事件状态按 LRU 上限管理：后台流结束时清理事件队列，显式删除或超出上限淘汰时同步释放关联状态；`previous_response_id` 仅在当前服务进程内有效，服务重启后历史清空。
 
@@ -48,6 +49,27 @@
 python3 scripts/benchmarks/bench_encoding.py --baseline /path/to/baseline_encoder.py \
   --output runtime/encoding-benchmark.json
 ```
+
+### 输出解析与 token provenance
+
+输入侧和输出侧各有一条与 token 身份相关的链路，两者的目标不同：输入侧要保证消息文本里的控制 token 拼写不被当成渲染器控制符，输出侧要保证流式解析能指回真实的 token 区间。
+
+输入侧由 `tokenizers/control_tokens.py` 承担。DeepSeek 渲染器把消息文本和它自己生成的控制 token 拼进同一个字符串，而 checkpoint 的词表对两者一视同仁。实现先对**来自消息文本**的控制 token 拼写打标记，再用一份没有 added-token 表的 tokenizer 编码这些区间，最后去掉标记：
+
+```text
+mark_chat_control_tokens  → build_ordinary_tokenizer / encode_marked_prompt → unmark_prompt
+```
+
+这样用户消息里出现的 `｜DSML｜` 一类拼写保持普通文本语义，渲染器自己生成的控制 token 仍按 added token 编码。`apply_chat_template` 在 `tokenize` 与纯文本两条返回路径上都走同一套标记，避免两种调用方式产生不同编码。
+
+输出侧由 `parser/engine/` 下的 `parser_engine`、`streaming_parser_engine`、`incremental_lexer`、`token_id_scanner` 和 `parser/parser_manager` 组成，合起来替代基线的同名实现。关键点是把「文本流」和「token id 流」对齐：
+
+- `token_id_scanner` 扫描每个 delta 的 token id，识别控制 token 与字节级 token，把流切成 pre-lexed terminal 与文本块。
+- `incremental_lexer` 增量产出词法单元，并为每个单元记录 `token_id_spans`，即该段文本由哪些 token 区间构成；这些区间随解析状态一并传递。
+- 区间目前只对「非 JSON 参数」模式下的工具参数分片暴露：该状态用 `_TokenOriginEvent` 发出 `ARG_VALUE_CHUNK`，事件上带 `token_id_spans`。普通内容、思考段和工具名事件不带区间，仍然只提供文本与 token 计数。
+- `composite_token_id_terminals` 把 DSML atom 一类「一个 token 同时承载终结符语义」的 id 登记成 composite；对应地，scanner 以 `strict_token_spans` 运行，lexer 也按 composite 表启用 token-id guard。
+
+代价是解析开销与输出 token 率相关：一旦流里出现过 token id，内容 delta 不再走「纯文本且无特殊首字符」的快路径，而是进入 scanner 与 lexer 的完整路径。单流和只输出 1 个 token 的 prefill 场景可以忽略，高并发高输出率时需要在 API 侧留意 CPU 占用。解析器组合入口是 `parser/parser_manager.py` 的 `ParserManager`，按 `--reasoning-parser` 与 `--tool-call-parser` 选择适配器。
 
 ### 长上下文与 decode 优化
 

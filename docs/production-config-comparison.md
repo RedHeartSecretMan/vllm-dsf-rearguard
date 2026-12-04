@@ -11,7 +11,7 @@
 
 | 项目 | 旧生产服务 | 当前最佳已实测配置 | 变化与说明 |
 |---|---|---|---|
-| 镜像 | `sha256:a7e510d5a4db99a1803f4969b5de090b07858d54a17929fac9ffb3c2a1d32991` | `sha256:d82fc790c03e3891feb3205e5327fd90ef8c23f2e37da73017971d650a326add` | 当前镜像包含本轮适配和性能候选代码 |
+| 镜像 | `sha256:a7e510d5a4db99a1803f4969b5de090b07858d54a17929fac9ffb3c2a1d32991` | `sha256:4733fcac900255ce45a49ec8366234d9c3485db426ebf9e0715af28edfa36911` | 当前镜像包含本轮适配代码，已合入 fix 分支 |
 | 模型 | `DeepSeek-V4.1-Flash-1017` | `DeepSeek-V4.1-Flash-1017` | 不变 |
 | 模型 revision | `f04a978641fa9bfe6f448ec5da3b2e1c2520a6ad` | `f04a978641fa9bfe6f448ec5da3b2e1c2520a6ad` | 不变 |
 | 外部模型别名 | `deepseek-flash` | 测试回执为完整模型名，生产建议继续使用 `deepseek-flash` | 保持现有客户端契约 |
@@ -21,7 +21,7 @@
 | `/dev/shm` | `64g` | `64g` | 不变 |
 | TP / DP / EP | TP4 / DP2 / EP8 | TP4 / DP2 / EP8 | 不变 |
 | `max-model-len` | `1048576` | `1048576` | 不变 |
-| `max-num-seqs` | `128` | `256` | 当前最明确的容量和高并发调度变化 |
+| `max-num-seqs` | 每 rank `128` | 每 rank `128` | 不变。`launch.py --max-seqs 256` 是全局值，DP2 下换算为每 rank 128，与旧生产直接传给容器的 128 等价 |
 | `max-num-batched-tokens` | `16384` | `16384` | 不变 |
 | GPU memory utilization | `0.925` | `0.925` | 不变 |
 | KV cache dtype | `fp8_ds_mla` | `fp8_ds_mla` | 当前实现仍使用自有 SM80 KV layout |
@@ -109,7 +109,7 @@ vllm serve /model \
   --enable-expert-parallel \
   --all2all-backend allgather_reducescatter \
   --max-model-len 1048576 \
-  --max-num-seqs 256 \
+  --max-num-seqs 128 \
   --max-num-batched-tokens 16384 \
   --gpu-memory-utilization 0.925 \
   --kv-cache-dtype fp8_ds_mla \
@@ -133,7 +133,7 @@ vllm serve /model \
   --no-disable-chunked-mm-input
 ```
 
-当前 vllm-dsf 环境变量继续使用旧生产中已验证的优化组合，上面的服务命令只把 `max-num-seqs` 提高到 `256`。temperature 0 的服务请求使用上面的 greedy 配置。temperature 大于 0 且以 C64/C256 为主的流量，可以把 speculative config 中的两项改为：
+当前 vllm-dsf 环境变量继续使用旧生产中已验证的优化组合。容器级 `--max-num-seqs` 与旧生产同为 `128`；`launch.py` 的 `--max-seqs` 是全局值，TP4 / DP2 下按 `256 // 2 = 128` 下发。temperature 0 的服务请求使用上面的 greedy 配置。temperature 大于 0 且以 C64/C256 为主的流量，可以把 speculative config 中的两项改为：
 
 ```json
 {
@@ -154,15 +154,17 @@ GPU KV cache size: 3,512,120 tokens
 Maximum concurrency for 1,048,576 tokens per request: 3.35x
 ```
 
-当前完整套件容器日志显示：
+对齐口径（每 rank 128、greedy）的 1M / 0.925 容器日志显示：
 
 ```text
-Available KV cache memory: 7.9 GiB
-GPU KV cache size: 3,136,442 tokens
-Maximum concurrency for 1,048,576 tokens per request: 2.99x
+Available KV cache memory: 9.47 GiB
+GPU KV cache size: 3,760,272 tokens
+Maximum concurrency for 1,048,576 tokens per request: 3.59x
 ```
 
-`max-num-seqs=256` 增加了高并发调度和 CUDA Graph 预留，导致每个 DP engine 的 KV capacity 下降。它是吞吐与容量之间的取舍。当前 7 类完整指标、54 个对齐单元全部通过，1M 请求和 C256 场景均成功。
+比旧生产的 3,512,120 tokens 多 7.1%，来源是当前实现跳过 MTP 残差缓冲区后每卡多释放约 640 MiB。改用 probabilistic 起草时 `use_local_argmax_reduction` 关闭，KV 会回落到 3,374,883 tokens/DP（约 −10.25%）。
+
+早期以每 rank 256 采集的完整套件回执为 `7.9 GiB / 3,136,442 / 2.99x`，容量明显更小，已不再作为对齐口径。提高 `max-num-seqs` 会增加 CUDA Graph 与调度预留，是吞吐与容量之间的取舍。
 
 ## 可选的主机内存优化
 
@@ -173,7 +175,6 @@ adaptive verification、LMCache MP、native KV-only、Rust frontend 和 `expanda
 ## 证据
 
 - 旧生产容器：48 上 `docker inspect dsf-main-492221be-m0925` 和对应 `docker logs`。
-- 当前完整套件配置：[full-suite-config.json](../runtime/48-next-perf-20261122/full-suite-config.json)。
-- 当前完整套件回执：[full-current/summary.json](../runtime/48-next-perf-20261122/full-current/summary.json)。
-- 当前启动日志：[full-current/server.log](../runtime/48-next-perf-20261122/full-current/server.log)。
+- 对齐回执（5 个 case、52 个单元，镜像 `sha256:4733fcac…`）：[results/REPORT.md](../runtime/48-main-greedy/results/REPORT.md)。
+- 早期完整套件配置与回执：`runtime/48-next-perf-20261122/full-suite-config.json`、`runtime/48-next-perf-20261122/full-current/{summary.json,server.log}`。这些回执属于过程材料，未入库，保留在 perf worktree 的 `runtime/` 下。
 - 性能决策：[performance.md](performance.md)。
