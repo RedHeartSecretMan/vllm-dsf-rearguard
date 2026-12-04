@@ -8,8 +8,9 @@ set -Eeuo pipefail
 # The external service contract is preserved:
 #   host port 6789, model alias deepseek-flash, API key file and Docker log rotation.
 #
-# Validated on 48 with official vLLM commit f8b29fab4. The CPU KV budget is
-# per DP engine. 256 GiB per DP gives approximately 512 GiB in total.
+# Validated on 48 with official vLLM commit f8b29fab4. Each DP rank admits
+# 128 running requests. The CPU KV budget is per DP engine. 256 GiB per DP gives
+# approximately 512 GiB total.
 
 IMAGE="${IMAGE:-sha256:5110d24384dc2977be947a398d4a31c21695c49acb78310ae379bdea408af6b0}"
 MODEL_PATH="${MODEL_PATH:-/data1/wanghao/Projects/Datas/models/deepseek/DeepSeek-V4.1-Flash-1017}"
@@ -67,11 +68,17 @@ KV_TRANSFER_CONFIG=$(cat <<JSON
 JSON
 )
 SPECULATIVE_CONFIG='{"method":"dspark","num_speculative_tokens":5,"draft_sample_method":"probabilistic","rejection_sample_method":"standard","enable_adaptive_verification":false,"use_local_argmax_reduction":false}'
-COMPILATION_CONFIG='{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[5,6,10,12,20,24,40,48,80,96,160,192,320,384,640,768],"max_cudagraph_capture_size":768}'
+COMPILATION_CONFIG='{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","prefill_cudagraph_capture_token_sizes":[5,6,10,12,20,24,40,48,80,96,160,192,320,384,640,768],"decode_cudagraph_capture_request_sizes":[1,2,4,7,8,14,16,27,32,54,64,107,128],"max_decode_cudagraph_capture_requests":128}'
 EPLB_CONFIG='{"window_size":1000,"step_interval":3000,"num_redundant_experts":0,"use_async":true,"log_balancedness":false}'
 
 # Keep the current DSF service's Responses API lifecycle and one API server.
 export VLLM_ENABLE_RESPONSES_API_STORE=1
+
+# The Rust frontend rejects an image inside function_call_output with HTTP 400
+# ("function_call_output only supports text content parts"), which breaks agent
+# clients whose tools return screenshots. The Python frontend accepts it and the
+# V4.1 prompt encoder renders the image inside the tool result.
+export VLLM_USE_RUST_FRONTEND=0
 
 # OffloadingConnector is incompatible with expandable_segments unless the
 # CuMem allocator is explicitly enabled. Do not set expandable_segments here.
@@ -104,7 +111,7 @@ docker run \
   --env VLLM_ENGINE_READY_TIMEOUT_S=3600 \
   --env VLLM_HTTP_TIMEOUT_KEEP_ALIVE=210 \
   --env VLLM_NO_USAGE_STATS=1 \
-  --env VLLM_USE_RUST_FRONTEND=1 \
+  --env VLLM_USE_RUST_FRONTEND=0 \
   --env VLLM_ENABLE_RESPONSES_API_STORE=1 \
   --entrypoint vllm \
   "$IMAGE" \
@@ -122,7 +129,7 @@ docker run \
   --enable-expert-parallel \
   --all2all-backend allgather_reducescatter \
   --max-model-len 1048576 \
-  --max-num-seqs 256 \
+  --max-num-seqs 128 \
   --max-num-batched-tokens 16384 \
   --gpu-memory-utilization 0.95 \
   --kv-cache-dtype fp8 \
