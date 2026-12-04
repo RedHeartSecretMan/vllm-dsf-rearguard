@@ -454,10 +454,12 @@ def _construct_message_from_response_item(
     if isinstance(item, dict) and "role" in item:
         return item  # type: ignore[return-value]
     item_type = _item_type(item)
-    raise VLLMValidationError(
-        f"Unsupported input item type: {item_type}",
-        parameter="input",
-    )
+    message = f"Unsupported input item type: {item_type}"
+    if item_type == "compaction":
+        # Older Responses gateways look for this marker before retrying
+        # with the visible conversation as text. The checkpoint is opaque.
+        message += " (unsupported_input_item). Send a text summary instead."
+    raise VLLMValidationError(message, parameter="input")
 
 
 def extract_function_tool_names(tools: list[Tool]) -> frozenset[str]:
