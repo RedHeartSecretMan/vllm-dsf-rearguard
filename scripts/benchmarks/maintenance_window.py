@@ -12,11 +12,11 @@ import argparse
 import hashlib
 import json
 import subprocess
-import time
 from datetime import datetime, timezone
-from http.client import HTTPConnection
 from pathlib import Path
 from typing import Any
+
+from scripts import bench_common as bench
 
 WINDOW_VERSION = 1
 
@@ -99,42 +99,15 @@ def save_control_cache(
 
 
 def _inspect_container(name: str) -> dict[str, str]:
-    result = subprocess.run(
-        [
-            "docker",
-            "inspect",
-            "-f",
-            "{{.Id}} {{.Image}} {{.State.Status}}",
-            name,
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode:
-        raise MaintenanceWindowError(f"Production container not found: {name}")
-    container_id, image, status = result.stdout.strip().split(maxsplit=2)
-    return {"name": name, "id": container_id, "image": image, "status": status}
+    try:
+        info = bench.inspect_container(name)
+    except bench.ContainerNotFoundError as error:
+        raise MaintenanceWindowError(f"Production container not found: {name}") from error
+    return {"name": info.name, "id": info.id, "image": info.image, "status": info.status}
 
 
 def _wait_http_health(url: str, timeout: float) -> None:
-    host, port_text = url.removeprefix("http://").split(":", 1)
-    port = int(port_text.rstrip("/"))
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        connection = HTTPConnection(host, port, timeout=3)
-        try:
-            connection.request("GET", "/health")
-            response = connection.getresponse()
-            if response.status == 200:
-                response.read()
-                return
-        except OSError:
-            pass
-        finally:
-            connection.close()
-        time.sleep(2)
-    raise TimeoutError(f"Health check did not pass at {url}")
+    bench.wait_health(url, timeout)
 
 
 def open_window(

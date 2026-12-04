@@ -15,6 +15,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from scripts import bench_common as bench
 from scripts.bench_common import ROOT
 from scripts.benchmarks.profile_matrix import (
     normalized_command,
@@ -29,7 +30,7 @@ def command(args: list[str], **kwargs):
 
 
 def inspect(name: str) -> dict[str, Any]:
-    return json.loads(command(["docker", "inspect", name]))[0]
+    return bench.container_state(name)
 
 
 def stop(name: str) -> None:

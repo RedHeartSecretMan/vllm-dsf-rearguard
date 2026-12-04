@@ -22,16 +22,7 @@ CONTROL_IMAGE = "sha256:c96d88d027c229ad0b773b358993a4257ee943d734ad7e438842b317
 
 
 def wait_health(timeout: float = 900) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if subprocess.run(
-            ["curl", "-fsS", "--max-time", "3", f"{BASE_URL}/health"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        ).returncode == 0:
-            return
-        time.sleep(5)
-    raise TimeoutError(f"service did not become healthy at {BASE_URL}")
+    bench.wait_health(BASE_URL, timeout, interval=5.0)
 
 
 def option(argv: list[str], flag: str, value: str) -> None:

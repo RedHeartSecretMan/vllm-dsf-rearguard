@@ -16,6 +16,7 @@ import time
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +71,86 @@ def json_request(
         return json.load(response)
 
 
+def wait_health(
+    base: str,
+    timeout: float,
+    *,
+    path: str = "/health",
+    interval: float = 2.0,
+    payload: dict[str, Any] | None = None,
+) -> None:
+    """Poll one health endpoint until it answers 200 or the deadline passes.
+
+    When *payload* is given the response body must equal it, which is how the
+    LMCache sidecar differs from the serving endpoint.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            with request(base, path, timeout=3) as response:
+                if response.status == 200:
+                    if payload is None:
+                        return
+                    if json.load(response) == payload:
+                        return
+        except OSError:
+            pass
+        except ValueError:
+            pass
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"health check did not pass at {base.rstrip('/')}{path}")
+        time.sleep(interval)
+
+
+class ContainerNotFoundError(RuntimeError):
+    """Docker could not describe the requested container."""
+
+
+@dataclass(frozen=True, slots=True)
+class ContainerInfo:
+    """Identity and state of one container, as the runners need it."""
+
+    name: str
+    id: str
+    image: str
+    status: str
+
+    @property
+    def running(self) -> bool:
+        return self.status == "running"
+
+
+_INSPECT_SUMMARY = "{{.Id}} {{.Image}} {{.State.Status}}"
+
+
+def _docker(args: list[str], timeout: float | None = None) -> str:
+    try:
+        return subprocess.check_output(
+            ["docker", *args], text=True, timeout=timeout
+        )
+    except (subprocess.CalledProcessError, FileNotFoundError) as error:
+        raise ContainerNotFoundError(
+            f"docker {' '.join(args[:2])} failed: {error}"
+        ) from error
+
+
+def inspect_container(name: str) -> ContainerInfo:
+    """Read the container identity and state used by launch and window checks."""
+    output = _docker(["inspect", "-f", _INSPECT_SUMMARY, name])
+    container_id, image, status = output.strip().split(maxsplit=2)
+    return ContainerInfo(name=name, id=container_id, image=image, status=status)
+
+
+def container_state(name: str, timeout: float | None = None) -> dict[str, Any]:
+    """Read the full ``docker inspect`` object for one container."""
+    return json.loads(_docker(["inspect", name], timeout=timeout))[0]
+
+
+def container_command(name: str) -> list[str]:
+    """Read the argv a running container was started with."""
+    return list(container_state(name)["Config"]["Cmd"])
+
+
 def percentile(values: list[float], fraction: float) -> float | None:
     """Return the nearest-rank percentile used by every benchmark runner."""
     if not values:
@@ -114,9 +195,7 @@ def verify_endpoint(base, launch):
     container_id = launch.get("container_id")
     if not container_id:
         raise ValueError("Launch receipt lacks actual container ID")
-    container = json.loads(
-        subprocess.check_output(["docker", "inspect", container_id])
-    )[0]
+    container = container_state(container_id)
     expected_cmd = command[command.index(launch["image_id"]) + 1 :]
     if (
         not container["State"]["Running"]

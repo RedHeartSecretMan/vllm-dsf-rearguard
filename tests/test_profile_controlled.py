@@ -189,7 +189,7 @@ class ControlledTests(unittest.TestCase):
                 patch.object(controlled, "_warm", side_effect=[{"status": "PASS", "both_dp_active": True}, {"status": "FAIL"}]
                              if fail_warmup else None, return_value={"status": "PASS", "both_dp_active": True}) as warmed, \
                 patch.object(controlled, "measure", side_effect=measured), \
-                patch.object(controlled.subprocess, "check_output", return_value=json.dumps(inspection)):
+                patch.object(controlled.bench_common, "container_state", return_value=inspection[0]):
             code = controlled.run(args)
         return code, controlled.read(args.output / "summary.json"), calls, warmed.call_args_list
 

@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 import socket
 import subprocess
-import time
 from dataclasses import dataclass, fields
-from http.client import HTTPConnection
 from pathlib import Path
+
+from scripts import bench_common as bench
 
 HOST = "127.0.0.1"
 DEFAULT_PROFILE = Path(__file__).resolve().parents[1] / "config/runtime/lmcache-mp.json"
@@ -87,20 +87,13 @@ def require_l1_capacity(profile: LMCacheMP) -> None:
 
 
 def wait_for_health(port: int, timeout: float = 90) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        conn = HTTPConnection(HOST, port, timeout=2)
-        try:
-            conn.request("GET", "/healthcheck")
-            response = conn.getresponse()
-            if response.status == 200 and json.loads(response.read(8192)) == {"status": "healthy"}:
-                return
-        except (OSError, ValueError):
-            pass
-        finally:
-            conn.close()
-        time.sleep(1)
-    raise TimeoutError(f"LMCache MP health check did not pass on {HOST}:{port}")
+    bench.wait_health(
+        f"http://{HOST}:{port}",
+        timeout,
+        path="/healthcheck",
+        interval=1.0,
+        payload={"status": "healthy"},
+    )
 
 
 def stop_sidecar(container_id: str) -> None:

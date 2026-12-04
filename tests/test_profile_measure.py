@@ -306,6 +306,8 @@ class ObserverTests(unittest.TestCase):
             return "GPU hardware details" if command[1] == "-q" else "0,GPU-a,A100,80000,70000,99,60,300\n"
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(pm, "_run", side_effect=run), patch.object(
+            pm.bench_common, "container_state", side_effect=lambda name: self.inspect()
+        ), patch.object(
             pm.subprocess, "Popen", return_value=process
         ), patch.object(pm.bench_common, "request", side_effect=lambda *args, **kwargs: io.BytesIO(metric_text().encode())):
             directory = Path(tmp) / "observer"
@@ -341,6 +343,8 @@ class ObserverTests(unittest.TestCase):
             return json.dumps([next(inspections)]) if command[0] == "docker" else "GPU info"
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(pm, "_run", side_effect=run), patch.object(
+            pm.bench_common, "container_state", side_effect=lambda name: next(inspections)
+        ), patch.object(
             pm.subprocess, "Popen", return_value=process
         ), patch.object(pm.bench_common, "request", side_effect=lambda *args, **kwargs: io.BytesIO(metric_text().encode())):
             with pm.ServiceObserver(BASE, "container1", Path(tmp) / "observer", interval=1000) as observer:

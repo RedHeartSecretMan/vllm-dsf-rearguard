@@ -188,7 +188,7 @@ class ServiceObserver:
         self._finished_at: str | None = None
 
     def _inspect(self) -> dict[str, Any]:
-        inspected = json.loads(_run(["docker", "inspect", self.container_id]))[0]
+        inspected = bench_common.container_state(self.container_id)
         ports = inspected.get("NetworkSettings", {}).get("Ports", {}).get("8000/tcp") or []
         if not inspected.get("State", {}).get("Running") or not any(
             binding.get("HostIp") == "127.0.0.1" and binding.get("HostPort") == str(TEST_PORT) for binding in ports

@@ -209,7 +209,7 @@ def verify_endpoint(base_url, receipt):
         "loopback URL does not match the launch receipt host and port",
     )
     require(option(command, "--served-model-name") == bench.MODEL, "unexpected served model in launch receipt")
-    observed, = json.loads(subprocess.check_output(["docker", "inspect", container], timeout=probe.GET_TIMEOUT))
+    observed = bench.container_state(container, timeout=probe.GET_TIMEOUT)
     state, host = observed["State"], observed["HostConfig"]
     require(
         observed["Id"] == container and observed["Image"] == image and observed["Config"]["Cmd"] == command

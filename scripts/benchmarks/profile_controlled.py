@@ -13,7 +13,6 @@ import copy
 import gzip
 import json
 import math
-import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -387,13 +386,13 @@ def run(args):
         if report["observation"]["status"] != "PASS":
             report["status"] = "FAIL"
         try:
-            inspection = json.loads(subprocess.check_output(["docker", "inspect", receipt["container_id"]], text=True))
-            write(output / "container-final.json", inspection)
+            inspected = bench_common.container_state(receipt["container_id"])
+            write(output / "container-final.json", [inspected])
             report["final_container_inspect_ref"] = ref(output / "container-final.json")
             report["final_container_inspect_format"] = "docker_inspect_list"
-            require(inspection[0]["Id"] == endpoint["container_id"] and inspection[0]["Image"] == endpoint["image_id"], "final container identity differs")
-            require(inspection[0]["State"]["StartedAt"] == endpoint["started_at"], "final container process restarted")
-            if not inspection[0]["State"]["Running"]:
+            require(inspected["Id"] == endpoint["container_id"] and inspected["Image"] == endpoint["image_id"], "final container identity differs")
+            require(inspected["State"]["StartedAt"] == endpoint["started_at"], "final container process restarted")
+            if not inspected["State"]["Running"]:
                 report["status"] = "FAIL"
         except Exception as error:
             report.update(status="FAIL", final_inspect_error=f"{type(error).__name__}: {error}")
